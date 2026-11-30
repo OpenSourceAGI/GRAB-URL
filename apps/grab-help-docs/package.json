@@ -9,6 +9,8 @@
     "build:preview": "next build; open-ready next start",
     "build:api": "node ./lib/fumadocs/generate-api-docs.ts",
     "check": "fumadocs-mdx && tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "favicon": "npm create favicon public/favicon-512.png public/ -- --overwrite",
     "start": "next start"
   },
@@ -50,11 +52,14 @@
     "@types/node": "24.10.1",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "@vitest/coverage-v8": "^4.1.11",
     "baseline-browser-mapping": "^2.11.21",
+    "jsdom": "^26.1.0",
     "open-ready": "^0.1.2",
     "postcss": "^8.5.28",
     "rimraf": "^6.1.2",
     "tailwindcss": "^4.1.17",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
   }
 }
