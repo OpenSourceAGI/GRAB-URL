@@ -1,0 +1,303 @@
+---
+title: YouTube React Components
+description: A floating player with synced captions, a transcript modal, and a video grid and list from extract-youtube/react.
+icon: PlayCircle
+---
+
+# React components
+
+The UI lives in a separate entry point, `extract-youtube/react`. The main `extract-youtube` entry never imports React, and `extract-youtube/react` never imports the transcript-fetching code. React, ReactDOM and `lucide-react` (for the icons) are peer dependencies.
+
+```bash npm2yarn
+npm i extract-youtube react react-dom lucide-react
+```
+
+## Captions need a server endpoint
+
+Neither component talks to YouTube's caption endpoints directly — browsers can't (no CORS). Expose one small backend endpoint that calls `YouTubeTranscriptApi`, and point the components at it with `transcriptUrl`. The `videoId` query parameter is appended for you, and one request is shared per video across every component asking for it.
+
+```ts title="app/api/transcript/route.ts"
+import { NextRequest, NextResponse } from 'next/server';
+import { YouTubeTranscriptApi, extractVideoId } from 'extract-youtube';
+
+const api = new YouTubeTranscriptApi();
+
+export async function GET(req: NextRequest) {
+  const raw = req.nextUrl.searchParams.get('videoId');
+  const videoId = raw ? extractVideoId(raw) : null;
+  if (!videoId) {
+    return NextResponse.json({ error: 'Missing videoId' }, { status: 400 });
+  }
+
+  try {
+    const transcript = await api.fetchTranscript(videoId, { languages: ['en'] });
+    return NextResponse.json({ videoId, snippets: transcript.toRawData() });
+  } catch (error) {
+    // 200 + an `error` field: "no captions for this video" is not a server failure.
+    return NextResponse.json({
+      videoId,
+      snippets: [],
+      error: error instanceof Error ? error.message : 'Failed to fetch transcript',
+    });
+  }
+}
+```
+
+The same endpoint on Cloudflare Workers is on [the extract-youtube page](/docs/extract/youtube#deploy-to-cloudflare).
+
+## Floating player
+
+`<FloatingYouTubePlayer />` injects its own small scoped stylesheet and drops into any React app — no design system, state library or CSS framework required.
+
+### Mount it once
+
+Put it near the root of your app. It renders through a portal into `document.body`, so nothing around it can clip it, hide it, or remount the playing video on a route change. Until something asks it to play, it renders nothing at all.
+
+```tsx title="app/layout.tsx"
+import { FloatingYouTubePlayer } from 'extract-youtube/react';
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      {children}
+      <FloatingYouTubePlayer transcriptUrl="/api/transcript" />
+    </>
+  );
+}
+```
+
+### Play from anywhere
+
+No context provider, no prop drilling — call `youtubePlayer.play()` from a grid, a search result, a keyboard shortcut:
+
+```tsx
+import { thumbnailUrl, usePlayerState, youtubePlayer } from 'extract-youtube/react';
+
+function VideoCard({ videoId, title }: { videoId: string; title: string }) {
+  const { activeVideo } = usePlayerState();
+
+  return (
+    <button onClick={() => youtubePlayer.play({ videoId, title })}>
+      <img src={thumbnailUrl(videoId)} alt="" />
+      {title} {activeVideo?.videoId === videoId && '(playing)'}
+    </button>
+  );
+}
+```
+
+### What you get
+
+| Feature | Behaviour |
+| --- | --- |
+| **Drag and resize** | Drag by the title bar; resize from either side edge or a bottom corner, clamped to the viewport. Mouse and touch. |
+| **Minimize** | Collapses to the title bar. The iframe is hidden with CSS, never unmounted, so playback isn't interrupted. |
+| **Picture-in-picture** | Pops the video into an always-on-top OS window via the Document Picture-in-Picture API, where supported. |
+| **Queue** | `addToQueue` / `setQueue` / `playNext`, with an "Up next" strip under the video. |
+| **Synced captions** | An optional subtitles panel: cues are regrouped into whole sentences, the spoken one highlights and auto-scrolls, and clicking a sentence seeks. Needs `transcriptUrl` or `fetchTranscript`. |
+| **Resume** | Remembers what was playing, and how far in, across a reload. `storageKey={null}` turns it off. |
+| **Error recovery** | Explains the IFrame API's error codes ("this video is private", "the owner doesn't allow embedding") and offers Retry or Watch on YouTube. |
+| **Theming** | Colours are CSS custom properties on `.eytp-root` and follow `prefers-color-scheme` by default. |
+
+### Props
+
+| Prop | Type | Description |
+| --- | --- | --- |
+| `transcriptUrl` | `string` | Your captions endpoint. Enables the subtitles button. |
+| `fetchTranscript` | `(videoId: string) => Promise<{ snippets, error? }>` | A custom caption loader, instead of `transcriptUrl`. |
+| `extraControls` | `ReactNode \| (ctx: PlayerControlContext) => ReactNode` | Your own buttons, rendered in the control strip. |
+| `renderTitle` | `(ctx: PlayerControlContext) => ReactNode` | Custom title-bar content. Defaults to the video title. |
+| `showSubtitles` | `boolean` | Force the captions button on or off. By default it appears only for videos that turn out to have a transcript. |
+| `showPictureInPicture` | `boolean` | Show the PiP button where supported. Default `true`. |
+| `storageKey` | `string \| null` | localStorage key for resume-after-reload. `null` disables persistence. |
+| `className` | `string` | Extra class on the player root, for positioning or theming. |
+| `onClose` | `() => void` | Called when the user closes the player. |
+| `minWidth` / `maxWidth` | `number` | Resize bounds in px. Default 256 / 800. |
+
+### The imperative API
+
+Everything the player can do is on `youtubePlayer`, importable anywhere:
+
+```ts
+import { getPlayerState, usePlayerSelector, usePlayerState, youtubePlayer } from 'extract-youtube/react';
+
+youtubePlayer.play({ videoId, title, meta }); // `meta` is yours; passed back untouched
+youtubePlayer.play({ videoId }, { startSeconds: 120 });
+youtubePlayer.togglePlay();
+youtubePlayer.seekTo(90);
+youtubePlayer.setPlaybackRate(1.5);
+youtubePlayer.addToQueue({ videoId, title });
+youtubePlayer.setQueue(videos); // e.g. "play all" over a grid
+youtubePlayer.playNext();
+youtubePlayer.getCurrentTime(); // seconds
+youtubePlayer.close();
+
+usePlayerState(); // in a component: { activeVideo, isPlaying, isMinimized, playbackRate, queue, startTime }
+usePlayerSelector((state) => state.activeVideo?.videoId === id); // re-renders only when this value changes
+getPlayerState(); // the same, outside React
+```
+
+In a list of many items, use `usePlayerSelector` rather than `usePlayerState` so each item re-renders only when its own answer changes. Also exported for building your own UI around the player: `buildEmbedUrl`, `watchUrl`, `thumbnailUrl`, `describePlayerError`, `loadTranscript`, `useTranscript`, `formatTime` and `groupIntoSentences`.
+
+### Custom controls
+
+The built-in control strip only holds buttons that mean the same thing for any YouTube video. Anything specific to your product is yours to render through `extraControls`:
+
+```tsx
+import { Gauge } from 'lucide-react';
+import { FloatingYouTubePlayer } from 'extract-youtube/react';
+
+<FloatingYouTubePlayer
+  transcriptUrl="/api/transcript"
+  extraControls={({ playbackRate, player }) => (
+    <button
+      className={`eytp-btn${playbackRate !== 1 ? ' eytp-btn-active' : ''}`}
+      onClick={() => player.setPlaybackRate(playbackRate !== 1 ? 1 : 0.65)}
+      title="Slow it down"
+    >
+      <Gauge size={13} />
+    </button>
+  )}
+/>;
+```
+
+## Transcript modal
+
+`<YouTubeTranscriptModal />` opens a modal with the video on the left and the transcript on the right. The current line highlights and scrolls into view as the video plays; click any line to seek to it. By default it renders a small captions-icon button that opens the modal; pass `trigger` to open it from your own element.
+
+```tsx
+import { YouTubeTranscriptModal } from 'extract-youtube/react';
+import { extractVideoId } from 'extract-youtube';
+
+function VideoCard({ url, title }: { url: string; title: string }) {
+  const videoId = extractVideoId(url);
+  if (!videoId) return null;
+
+  return <YouTubeTranscriptModal videoId={videoId} title={title} transcriptUrl="/api/transcript" />;
+}
+```
+
+| Prop | Type | Description |
+| --- | --- | --- |
+| `videoId` | `string` | **Required.** The YouTube video ID — not a full URL; run it through `extractVideoId` first if needed. |
+| `title` | `string` | Shown in the modal header and used as the iframe's accessible title. |
+| `transcriptUrl` | `string` | Your backend endpoint. Fetched when the modal opens; `videoId` is appended as a query parameter if not already present. |
+| `fetchTranscript` | `(videoId: string) => Promise<{ snippets, error? }>` | Load the transcript some other way, e.g. from a React Query cache. |
+| `snippets` | `TranscriptSnippet[]` | Pass transcript data directly and skip fetching. |
+| `trigger` | `ReactNode` | A custom element that opens the modal on click. |
+| `onOpenChange` | `(open: boolean) => void` | Called whenever the modal opens or closes. |
+
+The transcript comes from exactly one of these, checked in order: `snippets` (used as-is, no request), `fetchTranscript(videoId)`, then a `GET` to `transcriptUrl`, which returns `{ snippets }` or `{ snippets: [], error }`.
+
+## Video grid and list
+
+`<VideoGrid />` lays a library of videos out as cards and `<VideoList />` as a table. A Play button on either opens the video in the floating player. The components take plain arrays; the only required field is `videoId`, so a hand-written playlist renders as well as a full library row:
+
+```tsx
+import { FloatingYouTubePlayer, VideoGrid } from 'extract-youtube/react';
+import type { VideoItem } from 'extract-youtube/react';
+
+const videos: VideoItem[] = [
+  { videoId: 'aircAruvnKk', title: 'But what is a neural network?', channel: '3Blue1Brown', publishedAt: '2017-10-05', viewCount: 21_000_000 },
+  { videoId: 'jNQXAC9IVRw' }, // renders too: the thumbnail comes from YouTube's image CDN
+];
+
+export function Library() {
+  return (
+    <>
+      <VideoGrid videos={videos} transcriptUrl="/api/transcript" />
+      <FloatingYouTubePlayer transcriptUrl="/api/transcript" />
+    </>
+  );
+}
+```
+
+| `VideoItem` field | Shown as |
+| --- | --- |
+| `videoId` | Thumbnail, the Play and Queue actions, the YouTube link. Required. |
+| `title`, `channel` | Card heading and subheading. |
+| `publishedAt` | `Oct 2017`, or `Oct 5, 2017` with `showFullDate`. |
+| `viewCount` | `21M views`. |
+| `category` | A badge. Clickable with `onBadgeClick`. |
+| `featured` | A "Top pick" badge. |
+| `description` | Up to three lines, with `showDescription`. |
+| `custom` | Badges for fields with `showOnCard`, columns for fields with `showInList`. See [the video library](/docs/extract/youtube-library#custom-fields). |
+| `stackKey`, `stackPosition` | Folds the video into a stacked playlist. |
+
+Every card action is opt-in by callback, so a read-only gallery is just `<VideoGrid videos={videos} />`:
+
+| Prop | Adds |
+| --- | --- |
+| `favorites`, `onToggleFavorite` | A star. `favorites` is an array or `Set` of ids. |
+| `hidden`, `onHide`, `onUnhide` | A hide button behind a confirm. |
+| `onPlay` | Replaces the default play action (`youtubePlayer.play`). |
+| `showQueueButton`, `showYouTubeLink` | "Add to queue" and "Open on YouTube" (default on). |
+| `transcriptUrl` or `fetchTranscript` | A captions button opening the transcript modal. |
+| `onBadgeClick` | Makes channel, category and custom-field badges clickable. |
+| `customFields` | Your field declarations, for badges and columns. |
+| `getProgress` | Watch progress `0…1`, drawn as a bar under the thumbnail. |
+| `renderActions` | `(video) => ReactNode`: your own buttons at the end of the row. |
+
+`<VideoGrid />` also takes `stacks`, `stacksEnabled`, `stackLabel`, `showThumbnails`, `showDescription`, `showFullDate`, `minCardWidth`, `emptyState` and `containerRef`. `<VideoCard />` and `<StackedVideoCard />` are exported for layouts of your own.
+
+`<VideoList />` renders the library as a table: sortable and resizable columns, optional thumbnails, and nested grouping.
+
+```tsx
+import { VideoList, groupByCustomField } from 'extract-youtube/react';
+
+<VideoList
+  videos={videos}
+  customFields={fields}
+  groupBy={['year', groupByCustomField('speaker')]}
+  defaultCollapseDepth={1}
+/>;
+```
+
+Built-in groupers are `'year'`, `'channel'` and `'category'`; `groupByCustomField(key, { skipEmpty })` groups by a custom field, and any `VideoGrouper` function works too. `defaultSort={{ column: 'views', direction: 'desc' }}` sets the starting sort.
+
+### Stacked playlists
+
+When one video's description links another ("Part 2: https://youtu.be/…"), the library joins them into a stack. The grid shows the stack as one card with `<` / `>` arrows, and the list shows it as one row. A description linking more than 8 videos is treated as a link list and ignored, and a group of more than 12 videos is not stacked.
+
+### Load a library page: `useVideoLibrary()`
+
+Loads one page of the library through a [client](/docs/extract/youtube-library#the-client), plus every stack on it:
+
+```tsx
+import { createLibraryClient } from 'extract-youtube/library';
+import { VideoGrid, useVideoLibrary } from 'extract-youtube/react';
+
+const client = createLibraryClient({ baseUrl: '/api/library' });
+
+function Library() {
+  const { videos, stacks, loading, error, reload } = useVideoLibrary(client, { q: 'python', sort: 'views', limit: 50 });
+  if (error) return <p>{error}</p>;
+  return <VideoGrid videos={videos} stacks={stacks} emptyState={loading ? 'Loading…' : 'Nothing found'} />;
+}
+```
+
+### Play all
+
+`toPlayerVideo()` turns a grid item into what the player takes:
+
+```ts
+import { toPlayerVideo, youtubePlayer } from 'extract-youtube/react';
+
+const [first, ...rest] = visible;
+youtubePlayer.play(toPlayerVideo(first));
+youtubePlayer.setQueue(rest.map(toPlayerVideo));
+```
+
+### Styling and dark mode
+
+Each component injects a scoped stylesheet (`eytg-` classes) once per page, so nothing needs importing and nothing leaks out. Colors are CSS variables:
+
+```css
+.my-library {
+  --eytg-accent: #7c3aed;
+  --eytg-radius: 4px;
+}
+```
+
+Dark mode follows the system preference, or a `.dark` or `[data-theme="dark"]` ancestor. Pass `className` to any component to scope your overrides.
+
+Upstream reference: [floating player](https://extract.js.org/docs/youtube/react/floating-player), [transcript modal](https://extract.js.org/docs/youtube/react/transcript-modal) and [video grid](https://extract.js.org/docs/youtube/react/video-grid).

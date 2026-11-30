@@ -1,0 +1,366 @@
+---
+title: extract-youtube
+description: Fetch YouTube transcripts with no API key or headless browser, from Node, Bun, serverless and Cloudflare Workers.
+icon: Youtube
+---
+
+# extract-youtube
+
+`extract-youtube` fetches the captions of any YouTube video straight from YouTube's own caption endpoints. There is no headless browser, no Puppeteer, and no YouTube Data API key — just `fetch`, which is why the same code runs in Node, Bun, AWS Lambda, Vercel Edge and Cloudflare Workers.
+
+The package has three independent entry points:
+
+| Entry point | What it is | Pulls in React? |
+| --- | --- | --- |
+| `extract-youtube` | The transcript API, formatters, proxy configs and the CLI | No |
+| [`extract-youtube/library`](/docs/extract/youtube-library) | A video library with an admin API: in-memory or D1 storage, one HTTP handler, a typed client | No |
+| [`extract-youtube/react`](/docs/extract/youtube-react) | A floating YouTube player, a synced-transcript modal, video grid and list components, and library admin screens | Yes (peer dependency) |
+
+Import only what you need; the rest never ends up in your bundle.
+
+## Install
+
+```bash npm2yarn
+npm i extract-youtube
+```
+
+Or run the CLI once without installing:
+
+```bash
+npx extract-youtube dQw4w9WgXcQ
+```
+
+For the React components, also install the peer dependencies:
+
+```bash npm2yarn
+npm i extract-youtube react react-dom lucide-react
+```
+
+## Quick start
+
+```ts
+import { YouTubeTranscriptApi } from 'extract-youtube';
+
+const api = new YouTubeTranscriptApi();
+const transcript = await api.fetch('dQw4w9WgXcQ');
+
+for (const snippet of transcript) {
+  console.log(`${snippet.start}s: ${snippet.text}`);
+}
+```
+
+Every snippet has `text`, `start` (seconds) and `duration` (seconds). `transcript.toRawData()` gives you the same as a plain array, ready for `JSON.stringify`.
+
+## Fetching transcripts
+
+All transcript fetching goes through one class, `YouTubeTranscriptApi`. Create it once and reuse it — it holds no per-video state. The constructor takes two optional settings:
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `proxyConfig` | `ProxyConfig` | Route every request through a proxy. See [Proxies](#proxies). Node/Bun/Lambda only. |
+| `httpClient` | `HttpClient` | Replace the HTTP layer entirely — the seam for fetch-through proxies on edge runtimes. |
+
+```ts
+const transcript = await api.fetchTranscript('dQw4w9WgXcQ'); // api.fetch() is an alias
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `languages` | `string[]` | `['en']` | Language codes in descending priority. The first one with a track wins. |
+| `preserveFormatting` | `boolean` | `false` | Keep YouTube's inline HTML formatting (italics, bold) in the text. |
+
+```ts
+// Try German first, then English.
+const transcript = await api.fetchTranscript('dQw4w9WgXcQ', { languages: ['de', 'en'] });
+```
+
+### The result
+
+`fetchTranscript` resolves to a `FetchedTranscript`:
+
+| Property / method | Description |
+| --- | --- |
+| `snippets` | Array of `{ text, start, duration }` — times in seconds. |
+| `videoId` | The video ID. |
+| `language` | Language name, e.g. `"English"`. |
+| `languageCode` | Language code, e.g. `"en"`. |
+| `isGenerated` | `true` for YouTube's auto-generated captions. |
+| `toRawData()` | The snippets as a plain array, for JSON. |
+| `get(i)` | The snippet at index `i`. |
+| iteration | `for (const snippet of transcript)` works directly. |
+
+### Video IDs and URLs
+
+The API wants the 11-character video ID. `extractVideoId` accepts every URL shape YouTube uses — `watch`, `youtu.be`, `embed`, `shorts`, `live` — or a bare ID, and returns `null` when it finds none:
+
+```ts
+import { extractVideoId } from 'extract-youtube';
+
+extractVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'); // 'dQw4w9WgXcQ'
+extractVideoId('https://youtu.be/dQw4w9WgXcQ?t=30');           // 'dQw4w9WgXcQ'
+extractVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ');  // 'dQw4w9WgXcQ'
+extractVideoId('not a video');                                 // null
+```
+
+### List the available tracks
+
+```ts
+const list = await api.listTranscripts('dQw4w9WgXcQ'); // api.list() is an alias
+
+for (const track of list) {
+  console.log(track.language, track.languageCode, track.isGenerated ? '(auto)' : '');
+}
+```
+
+A `TranscriptList` can pick a track for you:
+
+| Method | Returns |
+| --- | --- |
+| `findTranscript(codes)` | Walks the codes in priority order; for each code a manual track wins over a generated one. |
+| `findManuallyCreatedTranscript(codes)` | Only human-made tracks. |
+| `findGeneratedTranscript(codes)` | Only auto-generated tracks. |
+
+Each returns a `Transcript`; call `.fetch()` on it to download the snippets.
+
+### Translate
+
+YouTube can machine-translate a translatable track into 100+ languages:
+
+```ts
+const list = await api.listTranscripts('dQw4w9WgXcQ');
+const english = list.findTranscript(['en']);
+
+const german = await english.translate('de').fetch();
+const spanish = await english.translate('es').fetch();
+```
+
+`transcript.translationLanguages` lists the target languages on offer. Translating a track that cannot be translated throws `NotTranslatable`; asking for a language not on offer throws `TranslationLanguageNotAvailable`.
+
+### Errors
+
+Every failure is a typed error, all extending `CouldNotRetrieveTranscript` (which extends `YouTubeTranscriptApiException`):
+
+| Error | When |
+| --- | --- |
+| `TranscriptsDisabled` | The video has captions turned off. |
+| `NoTranscriptFound` | No track in any of the requested languages. |
+| `VideoUnavailable` | The video does not exist or was removed. |
+| `VideoUnplayable` | YouTube refuses to play it (private, region-locked…). |
+| `InvalidVideoId` | You passed a URL or something that is not an ID. |
+| `AgeRestricted` | Age-gated; needs an authenticated session. |
+| `RequestBlocked` / `IpBlocked` | YouTube is bot-checking your IP. See [Proxies](#proxies). |
+| `PoTokenRequired` | YouTube demanded a proof-of-origin token for this request. |
+| `NotTranslatable` / `TranslationLanguageNotAvailable` | Translation not possible. |
+| `YouTubeRequestFailed` / `YouTubeDataUnparsable` | Network failure or an unexpected response shape. |
+
+```ts
+import { IpBlocked, NoTranscriptFound, TranscriptsDisabled } from 'extract-youtube';
+
+try {
+  const transcript = await api.fetchTranscript(videoId, { languages: ['en', 'de', 'es'] });
+} catch (error) {
+  if (error instanceof TranscriptsDisabled) {
+    // Captions are off — no retry will change that.
+  } else if (error instanceof NoTranscriptFound) {
+    // No track in the requested languages.
+  } else if (error instanceof IpBlocked) {
+    // Transient: retry later, or through a proxy.
+  } else {
+    throw error;
+  }
+}
+```
+
+<Callout title="Missing vs blocked">
+A video without captions will never grow them on a retry, but a block is transient. Cache "no captions" for hours and a block for minutes at most.
+</Callout>
+
+### Common uses
+
+```ts
+// Plain text for an LLM prompt
+const text = transcript.snippets.map((s) => s.text).join(' ');
+
+// Find where a keyword is spoken
+for (const snippet of transcript) {
+  if (snippet.text.toLowerCase().includes('keyword')) console.log(`${snippet.start}s`);
+}
+```
+
+To turn a transcript into SRT, WebVTT, JSON, plain text or an article with a timestamp map, see [Formatters](/docs/extract/youtube-formatters).
+
+## CLI
+
+The package ships an `extract-youtube` binary. Run it once with `npx`, or install it globally. The transcript is printed to stdout, so you can pipe or redirect it:
+
+```bash
+npx extract-youtube <video-id> [options]
+
+# or
+npm install -g extract-youtube
+extract-youtube jNQXAC9IVRw -f srt > me-at-the-zoo.srt
+```
+
+```bash
+# JSON (the default)
+extract-youtube jNQXAC9IVRw
+
+# Prefer English, fall back to German
+extract-youtube jNQXAC9IVRw -l en,de
+
+# Plain text, keeping YouTube's inline formatting
+extract-youtube jNQXAC9IVRw -f text -p
+
+# Through a proxy
+extract-youtube jNQXAC9IVRw --proxy http://user:pass@proxy.example.com:8080
+```
+
+| Option | Description |
+| --- | --- |
+| `-h`, `--help` | Show help. |
+| `-v`, `--version` | Show the version. |
+| `-l`, `--languages <codes>` | Comma-separated language codes in priority order, e.g. `en,de,fr`. Default `en`. |
+| `-f`, `--format <type>` | `json` (default), `text`, `srt`, `webvtt`, `pretty` or `speeds`. |
+| `-p`, `--preserve-formatting` | Keep inline HTML formatting in the caption text. |
+| `--proxy <url>` | An HTTP/HTTPS proxy URL. Credentials go in the URL. |
+| `--webshare-user <username>` | Webshare proxy username (use with `--webshare-pass`). |
+| `--webshare-pass <password>` | Webshare proxy password. |
+
+`-f speeds` prints `{ html, word_count, speeds }` from `encodeTranscriptSpeeds` — see [Formatters](/docs/extract/youtube-formatters#article-format-and-timestamp-maps). When both proxy styles are given, the Webshare flags win over `--proxy`. Nothing is read from environment variables automatically; pass them in explicitly. The CLI exits with status `1` and prints `Error: …` to stderr when a transcript cannot be fetched.
+
+## Proxies
+
+YouTube rate-limits and bot-checks server IPs. A datacenter IP that has been fetching transcripts for a while starts getting `LOGIN_REQUIRED` / "Sign in to confirm you're not a bot" instead of caption tracks, which surfaces from this package as `IpBlocked` / `RequestBlocked`. Routing the fetcher through a proxy (ideally a rotating residential one) is the fix.
+
+### Node, Bun, Lambda: `proxyConfig`
+
+`YouTubeTranscriptApi` takes a `proxyConfig`. Everything it fetches — the InnerTube/watch requests and the caption track downloads — then goes through the proxy.
+
+```ts
+import { YouTubeTranscriptApi, GenericProxyConfig, WebshareProxyConfig } from 'extract-youtube';
+
+// Any HTTP/HTTPS proxy. Only one of the two URLs is required.
+const generic = new YouTubeTranscriptApi({
+  proxyConfig: new GenericProxyConfig({
+    httpUrl: 'http://user:pass@proxy.example.com:8080',
+    httpsUrl: 'http://user:pass@proxy.example.com:8080',
+  }),
+});
+
+// Webshare rotating residential proxies
+const webshare = new YouTubeTranscriptApi({
+  proxyConfig: new WebshareProxyConfig({
+    proxyUsername: process.env.WEBSHARE_PROXY_USERNAME!,
+    proxyPassword: process.env.WEBSHARE_PROXY_PASSWORD!,
+    filterIpLocations: ['us', 'de'], // optional: restrict the IP pool
+    retriesWhenBlocked: 10,          // optional: each retry rotates to a new IP (default 10)
+  }),
+});
+```
+
+Credentials go in the URL's userinfo, so URL-encode a password containing `@` or `:`. Buy a **Residential** Webshare package (not "Proxy Server" or "Static Residential"). `WebshareProxyConfig` appends `-rotate` to the username itself, so pass the plain username — with or without the suffix, both work.
+
+### Cloudflare Workers and Vercel Edge: a custom `httpClient`
+
+`proxyConfig` works by attaching an [`https-proxy-agent`](https://www.npmjs.com/package/https-proxy-agent) to each request. Agents are a Node socket-level feature — edge runtimes ignore the `agent` option, so **on Workers a `proxyConfig` silently fetches direct**. What works there is a *fetch-through* proxy: an HTTP endpoint that takes the target URL and fetches it for you. Inject it as the API's `httpClient`:
+
+```ts
+import { YouTubeTranscriptApi, type HttpClient } from 'extract-youtube';
+
+class ProxiedHttpClient implements HttpClient {
+  constructor(private endpoint: string, private apiKey: string) {}
+
+  private proxied(url: string): string {
+    return `${this.endpoint}?api_key=${this.apiKey}&url=${encodeURIComponent(url)}`;
+  }
+
+  get(url: string, options?: RequestInit) {
+    return fetch(this.proxied(url), { ...options, method: 'GET' });
+  }
+
+  post(url: string, options?: RequestInit) {
+    return fetch(this.proxied(url), { ...options, method: 'POST' });
+  }
+}
+
+const api = new YouTubeTranscriptApi({
+  httpClient: new ProxiedHttpClient(env.PROXY_ENDPOINT, env.PROXY_API_KEY),
+});
+```
+
+The proxy endpoint has to preserve the request method and body (the InnerTube calls are POSTs with a JSON body) and return the response body verbatim.
+
+### Cache in front
+
+A proxy costs money per request, so cache transcripts keyed by `videoId` (plus language, if you fetch more than one) and only fall through to the fetcher on a miss. Cache the negative case briefly: hours for "no captions", minutes at most for a bot-check failure. `retriesWhenBlocked` only rotates IPs for requests that were *blocked*; a video with no caption tracks fails immediately and no proxy will change that.
+
+## Deploy to Cloudflare
+
+`extract-youtube` has no filesystem access and no native modules, so it runs on Cloudflare Workers as-is. Turn on `nodejs_compat` in `wrangler.jsonc` (the optional proxy support imports Node built-ins):
+
+```jsonc title="wrangler.jsonc"
+{
+  "name": "transcripts",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"]
+}
+```
+
+This is the transcript endpoint the [React components](/docs/extract/youtube-react) expect:
+
+```ts title="src/index.ts"
+import { YouTubeTranscriptApi, extractVideoId } from 'extract-youtube';
+
+const api = new YouTubeTranscriptApi();
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const raw = new URL(request.url).searchParams.get('videoId') ?? '';
+    const videoId = extractVideoId(raw);
+    if (!videoId) return Response.json({ error: 'Missing videoId' }, { status: 400 });
+
+    try {
+      const transcript = await api.fetchTranscript(videoId, { languages: ['en'] });
+      return Response.json({ videoId, snippets: transcript.toRawData() });
+    } catch (error) {
+      // 200 + `error`: the React components treat this as "no captions", not a crash.
+      return Response.json({
+        videoId,
+        snippets: [],
+        error: error instanceof Error ? error.message : 'Failed to fetch transcript',
+      });
+    }
+  },
+} satisfies ExportedHandler;
+```
+
+Deploy with `npx wrangler deploy`, then point the components at it with `transcriptUrl`. If the page and the Worker are on different origins, add an `Access-Control-Allow-Origin` header to the responses.
+
+The same handler works anywhere `fetch` does:
+
+```ts title="AWS Lambda"
+import { YouTubeTranscriptApi } from 'extract-youtube';
+
+export const handler = async (event: { videoId: string }) => {
+  const transcript = await new YouTubeTranscriptApi().fetch(event.videoId);
+  return { statusCode: 200, body: JSON.stringify(transcript.toRawData()) };
+};
+```
+
+```ts title="Vercel Edge"
+import { YouTubeTranscriptApi } from 'extract-youtube';
+
+export const config = { runtime: 'edge' };
+
+export default async function handler(req: Request) {
+  const videoId = new URL(req.url).searchParams.get('videoId')!;
+  const transcript = await new YouTubeTranscriptApi().fetch(videoId);
+  return Response.json(transcript.toRawData());
+}
+```
+
+## Use it with GRAB
+
+- `npx grab-url <youtube-url> --page` writes a `transcript.html` next to the archived article (and any video yt-dlp can fetch). The transcript comes through [`extract-webpage`](/docs/extract/webpage), which hands YouTube URLs to this package. Use `--lang es,en` to set the transcript language order. See the [CLI docs](/docs/cli).
+- Upstream reference: [extract.js.org/docs/youtube](https://extract.js.org/docs/youtube) and [npm](https://www.npmjs.com/package/extract-youtube).

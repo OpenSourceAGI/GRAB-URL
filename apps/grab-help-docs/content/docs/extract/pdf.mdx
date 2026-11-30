@@ -1,0 +1,135 @@
+---
+title: extract-pdf
+description: Convert a PDF URL or ArrayBuffer into structured HTML with title, author and a per-page OCR scan.
+icon: FileText
+---
+
+# extract-pdf
+
+Convert a PDF (a URL or an `ArrayBuffer`) into clean HTML with structural tagging — headings, lists, footnotes, code and quote blocks, bold and italic, and Table of Contents entries. It works in Node.js, Bun, browsers and Cloudflare Workers, and reads the text layer directly, so the answer is instant. OCR is opt-in, and only for the pages that need it.
+
+## Install
+
+```bash npm2yarn
+npm i extract-pdf
+```
+
+**Slim by default.** The package bundles no PDF engine. PDF.js is loaded at runtime from jsDelivr's ESM build of `pdfjs-serverless`, a single minified redistribution of Mozilla PDF.js built for serverless and edge runtimes. Node.js, Bun and Cloudflare Workers cannot import a remote URL, so there the loader falls back to the installed `pdfjs-serverless` optional dependency. Everything OCR-related is optional too and imported only when used.
+
+## Quick start
+
+```ts
+import { convertPDFToHTML } from 'extract-pdf';
+
+const { html, title, author } = await convertPDFToHTML('https://example.com/paper.pdf');
+
+// or an ArrayBuffer from fs.readFile, fetch, or a file upload
+const { html: withPages } = await convertPDFToHTML(buffer, { addPageNumbers: true });
+```
+
+## Options
+
+`convertPDFToHTML(source, options?)` takes these options:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `addPageNumbers` | `false` | Inserts `[n]` markers at each page boundary. |
+| `addCitation` | `true` | Reads the PDF metadata and the first-page heading to fill `title` and `author`. |
+| `method` | `"ts-block-algorithm"` | The parsing engine. See [parse methods](#parse-methods). |
+| `liteParseOptions` | `{}` | Passed to LiteParse's constructor when `method` is a LiteParse one. |
+| `processor` | `"frontend"` | Where OCR happens: `"frontend"`, `"hybrid"`, `"docling"`, or a processor URL. See [OCR](/docs/extract/pdf-ocr). |
+| `processorUrl` | | A remote Docling-compatible API used by `"hybrid"` and `"docling"` instead of the in-process model. |
+| `ocrScanOptions` | `{}` | Threshold tuning for the page scan (`scanPagesForOCR`). |
+| `doclingOptions` | `{}` | `prompt`, `maxTokens` and `scale` for the Docling model, and `processorHeaders` sent to `processorUrl`. |
+
+## Return value
+
+```ts
+{
+  html: string;
+  title?: string;
+  author?: string;
+  format: 'pdf';
+  processor: string;
+  ocrScan: OcrScanResult; // { needsOcr, pagesNeedingOcr: number[], pages: [{ page, needsOcr, reasons, captions }] }
+}
+```
+
+A PDF that cannot be parsed resolves to `{ error }` instead of throwing, so check for it:
+
+```ts
+const result = await convertPDFToHTML(buffer);
+if ('error' in result) {
+  console.error(result.error);
+} else {
+  console.log(result.title, result.ocrScan.pagesNeedingOcr);
+}
+```
+
+Each page's HTML starts with `<p id="page-N">`, so a caller can split the result by page — which is how the [live demo](https://extract.js.org/docs/live-demo#the-ocr-follow-up) swaps OCR'd pages in.
+
+## The pipeline
+
+The default method runs a chain of transformations over the text items PDF.js reports:
+
+```
+Raw pdfjs text spans
+  → CalculateGlobalStats      font heights, distances, format map
+  → CompactLines              merge spans on the same line
+  → RemoveRepetitiveElements  strip recurring page headers and footers
+  → VerticalToHorizontal      rotate vertical character runs
+  → DetectTOC                 find Table of Contents pages, link headings
+  → DetectHeaders             H1–H6 by font height
+  → DetectListItems           bullet and numbered items
+  → GatherBlocks              group adjacent lines of the same type
+  → DetectCodeQuoteBlocks     indented blocks become code
+  → DetectListLevels          nested list indentation
+  → ToTextBlocks → ToHTML     <p>, <h1>–<h6>, <ul>, <code>
+```
+
+Headings are inferred from the spread of text heights: a line much taller than the document's mean is a heading, and its level follows from how far above the mean it is.
+
+## Parse methods
+
+`options.method` picks one of three interchangeable engines:
+
+| Method | Engine | Environments | OCR |
+| --- | --- | --- | --- |
+| `"ts-block-algorithm"` (default) | This package's own pipeline | Node.js, Cloudflare Workers, browser | No |
+| `"liteparse"` | [LiteParse](https://github.com/run-llama/liteparse), native (`@llamaindex/liteparse`) | Node.js only | Optional |
+| `"liteparse-wasm"` | LiteParse's WebAssembly build (`@llamaindex/liteparse-wasm`) | Node.js, Cloudflare Workers, browser | Optional, through a callback |
+
+```ts
+import { convertPDFToHTML } from 'extract-pdf';
+
+const { html } = await convertPDFToHTML(buffer, { method: 'liteparse' });
+
+// The WASM build also runs in browsers and on Workers:
+const { html: same } = await convertPDFToHTML(buffer, { method: 'liteparse-wasm' });
+```
+
+Both LiteParse packages are optional dependencies: install the one you use (`npm i @llamaindex/liteparse`). If it is missing, `convertPDFToHTML` resolves to `{ error }` instead of throwing. Both LiteParse paths run with OCR off (`ocrEnabled: false`) unless you pass `liteParseOptions`. The WASM build has no OCR engine of its own; pass a `liteParseOptions.ocrEngine` callback, for example one backed by tesseract.js.
+
+### Should this PDF get OCR?
+
+`detectPdfNeedsOcr` runs a cheap text-layer-only pass and reports whether each page needs OCR or other heavy parsing, so you can route a document before committing to a slow parse. Like `"liteparse"`, it is Node.js only.
+
+```ts
+import { convertPDFToHTML, detectPdfNeedsOcr } from 'extract-pdf';
+
+const assessment = await detectPdfNeedsOcr(buffer);
+// { needsOcr: boolean, pages: PageComplexityStats[], reasons: string[] }
+
+const { html } = assessment.needsOcr
+  ? await convertPDFToHTML(buffer, { method: 'liteparse', liteParseOptions: { ocrEnabled: true } })
+  : await convertPDFToHTML(buffer, { method: 'liteparse' });
+```
+
+`reasons` collects every signal found across pages: `"scanned"`, `"no-text"`, `"sparse-text"`, `"embedded-images"`, `"garbled"` or `"vector-text"`.
+
+## Next
+
+- [OCR with Granite Docling](/docs/extract/pdf-ocr) for scanned pages, tables, figures and formulas.
+- [Running on Workers](/docs/extract/pdf-workers) for bundling, CPU limits and plan requirements.
+- [`extract-webpage`](/docs/extract/webpage) calls this package for any URL that turns out to be a PDF.
+- Upstream reference: [extract.js.org/docs/pdf](https://extract.js.org/docs/pdf) and [npm](https://www.npmjs.com/package/extract-pdf).

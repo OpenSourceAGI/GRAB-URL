@@ -1,0 +1,110 @@
+---
+title: extract-webpage
+description: Extract the main content, metadata and APA citation from any URL, HTML string, DOM document or DOCX file.
+icon: Globe
+---
+
+# extract-webpage
+
+Turn any URL into its main content and a citation. `extractContent` takes a URL, an HTML or Markdown string, a DOM `document` or a DOCX buffer, and returns the article as basic HTML plus title, author, date, publisher, an APA-style citation and a word count.
+
+## Install
+
+```bash npm2yarn
+npm i extract-webpage
+```
+
+## Quick start
+
+```ts
+import { extractContent } from 'extract-webpage';
+
+const article = await extractContent('https://en.wikipedia.org/wiki/Web_scraping');
+
+console.log(article.title, article.word_count);
+console.log(article.cite); // APA-style citation, as HTML
+console.log(article.html); // the main content as basic HTML
+```
+
+`extractContent` picks a path from what it is given:
+
+| Input | What happens |
+| --- | --- |
+| A URL to a page | Fetched with [`scrapeURL`](/docs/extract/webpage-scrape), then the main content and citation are extracted. |
+| A URL to a PDF | Converted by [`extract-pdf`](/docs/extract/pdf). A URL is treated as a PDF when it ends in `.pdf` or its first bytes are `%PDF-`. |
+| A Google Docs or Drive link | Rewritten to its HTML export or file download first. |
+| An HTML or Markdown string | Extracted directly; nothing is fetched. Pass `url` to make links absolute. |
+| A DOM `document` | Extracted directly, for browser extensions and in-page use. |
+| A DOCX `ArrayBuffer`, `Uint8Array` or `Buffer` | Converted to HTML through JSZip. |
+
+A YouTube URL is handed to [`extract-youtube`](/docs/extract/youtube), so it comes back as its transcript.
+
+## Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `images` | `true` | Keep images. |
+| `links` | `true` | Keep links. |
+| `formatting` | `true` | Keep bold, italics and other inline formatting. |
+| `absoluteURLs` | `true` | Rewrite relative links and image sources against the page URL. |
+| `timeout` | `5` | Seconds before the fetch is aborted. |
+| `proxy` | `null` | A fetch-through proxy URL to prefix the request with. |
+| `url` | | The page's URL, when you pass HTML instead of a URL. |
+| `citeFormatMonthFull` | `false` | Spell out the month in `cite`. |
+| `citeFormatAuthorFull` | `true` | Use the author's full name in `cite`. |
+
+```ts
+// HTML you already have — nothing is fetched; `url` makes links absolute
+const article = await extractContent(html, {
+  url: 'https://example.com/post',
+  images: false,
+  links: false,
+});
+```
+
+## Return value
+
+```ts
+{
+  html?: string;        // the main content as basic HTML
+  title?: string;
+  author?: string;      // as found on the page
+  author_cite?: string; // "Last, First" for a person; unchanged for an organization
+  author_short?: string;
+  author_type?: string | number;
+  date?: string;
+  source?: string;      // the publisher or site
+  cite?: string;        // APA-style citation, as HTML (<b>title</b>, <i>source</i>, a link)
+  url?: string;
+  word_count?: number;
+  error?: string | number;
+}
+```
+
+`url`, `cite` and `word_count` are added for inputs that are fetched or converted (a URL, a DOM `document`, a DOCX buffer). For an HTML or Markdown string, `extractContent` returns `extractContentAndCite`'s result as it is, without them.
+
+When nothing usable comes back, the result is `{ error }` instead of a thrown error.
+
+## How the main content is found
+
+1. **Two extractors.** Mozilla Readability and Postlight Mercury both run over the page, and the longer result wins. Mercury brings over 100 site-specific adapters for article, author and date markup.
+2. **A floor.** If the winner has under 400 characters of text, the whole page is used instead, so a short page is not reduced to nothing.
+3. **Basic HTML.** The result is simplified to headings, paragraphs, lists, quotes, code, images and links, which is what a reader view or a research note wants.
+4. **Markdown in, HTML out.** Some scrape paths, such as Jina Reader, answer in Markdown; it is detected, stripped of navigation, and converted before extraction.
+
+The pieces are exported on their own: `extractContentAndCite(html, options)` runs steps 1 to 4 on HTML you already have, and `extractCite` reads only the [citation](/docs/extract/webpage-cite).
+
+## On Cloudflare Workers
+
+`extractContent` parses HTML with `linkedom`, not jsdom, so it runs in a Worker with `nodejs_compat`. The [extract.js.org demo](https://extract.js.org/docs/live-demo#the-webpage-api) serves it from a Worker route (`/api/extract`).
+
+## Use it from the GRAB CLI
+
+`npx grab-url <url> --page` archives a page into `./<Page Title>/` using this package — the article, the citation and, for a video URL, a transcript. `extract-webpage` is an optional peer dependency of the CLI, so install it too: `npm i -g grab-url-cli extract-webpage`. See the [CLI docs](/docs/cli).
+
+## Next
+
+- [Scraping](/docs/extract/webpage-scrape): the fetch, Cloudflare and Jina fallback chain behind a URL input.
+- [Citations](/docs/extract/webpage-cite): where each citation field comes from, and the LLM citation pass.
+- [Text tools](/docs/extract/webpage-text-tools): sentence splitting, stemming, keyphrases.
+- Upstream reference: [extract.js.org/docs/webpage](https://extract.js.org/docs/webpage) and [npm](https://www.npmjs.com/package/extract-webpage).

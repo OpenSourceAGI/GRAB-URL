@@ -1,0 +1,279 @@
+---
+title: YouTube Video Library
+description: Store, serve and curate a video library with extract-youtube/library, a framework-agnostic admin API, custom fields and React admin screens.
+icon: Library
+---
+
+# Video library and admin API
+
+`extract-youtube/library` is the server half of the video library. It stores videos and serves them to the [grid](/docs/extract/youtube-react#video-grid-and-list) through an HTTP API, and gives admins routes to add, edit, auto-fill and remove videos and keep them in sync with YouTube. It is one framework-agnostic `Request → Response` handler; the entry imports no Node built-ins and no React, so it runs unchanged on Cloudflare Workers.
+
+## The pieces
+
+| Piece | What it is |
+| --- | --- |
+| **Store** | Where rows live: `createMemoryLibraryStore()` or `createD1LibraryStore(env.DB)`, or your own `VideoLibraryStore`. |
+| **Handler** | `createVideoLibraryHandler({ store, authorize, customFields })`, the HTTP API. |
+| **Client** | `createLibraryClient({ baseUrl })`, the typed caller the React components use. |
+| **Operations** | `importLibraryVideos`, `resyncLibrary`, `autofillVideo`, `recomputeStacks` and friends, for scripts and cron jobs. |
+
+## Quick start on a Worker
+
+```ts title="src/index.ts"
+import { bearerTokenAuth, createD1LibraryStore, createVideoLibraryHandler } from 'extract-youtube/library';
+import { fields } from './fields';
+
+interface Env {
+  DB: D1Database;
+  ADMIN_TOKEN: string;
+  YOUTUBE_API_KEY?: string;
+}
+
+export default {
+  async fetch(request: Request, env: Env) {
+    const store = createD1LibraryStore(env.DB);
+    await store.ensureSchema(); // idempotent; cheap per cold start
+
+    const library = createVideoLibraryHandler({
+      store,
+      basePath: '/api/library',
+      authorize: bearerTokenAuth(env.ADMIN_TOKEN),
+      customFields: fields,
+      youtubeApiKey: env.YOUTUBE_API_KEY,
+    });
+
+    return (await library.handle(request)) ?? new Response('Not found', { status: 404 });
+  },
+};
+```
+
+```jsonc title="wrangler.jsonc"
+{
+  "name": "my-library",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [{ "binding": "DB", "database_name": "my-library", "database_id": "<id from wrangler d1 create>" }]
+}
+```
+
+```bash
+wrangler d1 create my-library
+wrangler secret put ADMIN_TOKEN
+wrangler secret put YOUTUBE_API_KEY   # optional: resync and richer auto-fill
+wrangler deploy
+```
+
+`handle()` resolves `null` for paths outside `basePath`, so the library can share a Worker with other routes. `fetch()` answers 404 instead, for mounting it as a whole route. Because the handler takes a web-standard `Request`, it mounts anywhere that has one:
+
+```ts
+// Next.js: app/api/library/[...path]/route.ts
+const library = createVideoLibraryHandler({ store, authorize });
+export const GET = library.fetch, POST = library.fetch, PATCH = library.fetch, DELETE = library.fetch;
+
+// Hono
+app.all('/api/library/*', (c) => library.fetch(c.req.raw));
+
+// Bun
+Bun.serve({ fetch: (request) => library.fetch(request) });
+```
+
+## Routes
+
+Paths are relative to `basePath` (default `/api/library`). Errors are always JSON `{ error }` with a 4xx or 5xx status.
+
+| Method | Path | Access | Does |
+| --- | --- | --- | --- |
+| GET | `/videos` | public | A page of the library. Query below. |
+| GET | `/videos/:id` | public | One video. Hidden ones only to admins. |
+| GET | `/stacks?keys=a,b` | public | Members of each stacked playlist. |
+| GET | `/categories` | public | Distinct categories, for filters. |
+| GET | `/fields` | public | Your custom field declarations. |
+| GET | `/session` | public | `{ admin }`: whether this request passes `authorize`. |
+| POST | `/videos` | admin | Add a video. `409` if it exists, `400` if the id or title is bad. |
+| PATCH | `/videos/:id` | admin | Edit a video. Only the fields sent change. |
+| DELETE | `/videos/:id` | admin | Remove a video and record an exclusion so imports skip it. |
+| POST | `/autofill` | admin | Suggest form values from YouTube and your `suggest` hook. Writes nothing. |
+| GET | `/resync` | admin | `{ videos, quotaCost, configured }`, before running one. |
+| POST | `/resync` | admin | Refresh view counts and availability. `501` without `youtubeApiKey`. |
+| GET | `/availability` | admin | Videos YouTube no longer plays. |
+| POST | `/availability` | admin | `{ videoId }`: mark one available again. |
+| POST | `/import` | admin | Bulk-load `{ videos: [...], overwriteEdited? }`. |
+| POST | `/stacks/recompute` | admin | Rebuild every stack from descriptions. |
+| GET | `/exclusions` | admin | Videos an admin removed. |
+| DELETE | `/exclusions/:id` | admin | Let a removed video be imported again. |
+
+### Listing query
+
+| Param | |
+| --- | --- |
+| `q` | Case-insensitive search over title, channel, description, tags and `searchable` custom fields. |
+| `category` | Exact category. |
+| `availability` | `available`, `private`, `not_embeddable` or `removed`. |
+| `featured` | `true` for top picks only. |
+| `ids` | Comma-separated allow-list, such as a user's favorites. Present but empty matches nothing. |
+| `includeHidden` | Admins only. Ignored for everyone else. |
+| `sort` | `published` (default), `views`, `title`, `channel`, `category` or `updated`. |
+| `dir` | `desc` (default) or `asc`. Empty values sort last either way. |
+| `page`, `limit` | 1-based page; `limit` 25 by default, 100 at most. A page past the end returns the last page. |
+
+The answer is `{ videos, total, page, pageCount, limit }`.
+
+## Admin access
+
+`authorize` decides who may use the admin routes. It gets the `Request` and returns something truthy to allow it. A string is recorded as the acting admin, for example in the exclusion a delete writes. `false`, `null` or `undefined` means 403.
+
+- **Leave `authorize` out and every admin route answers 403.** The library is then a read-only public API. An unset option never means "open".
+- `bearerTokenAuth(token)` accepts `Authorization: Bearer <token>`, compared in constant time. An empty token refuses everything, so a missing secret cannot open the API.
+- Anything else is a function — check your own session cookie, Cloudflare Access headers, or an API key table:
+
+```ts
+authorize: async (request) => {
+  const user = await getSessionUser(request);
+  return user?.role === 'admin' ? user.email : false;
+},
+```
+
+`() => true` opens the API to everyone. Use it only for a throwaway in-memory sandbox.
+
+## Storage
+
+```ts
+// In memory: lives as long as the process or Worker isolate. Good for tests, demos, prototypes.
+const memory = createMemoryLibraryStore({ seed: videos, customFields: fields });
+
+// Cloudflare D1: two tables, <prefix>videos and <prefix>video_exclusions.
+const d1 = createD1LibraryStore(env.DB, { tablePrefix: 'eyt_' });
+await d1.ensureSchema();
+```
+
+`librarySchemaSql(prefix)` returns the `CREATE` statements, for a migration file. The D1 store needs only D1's `prepare().bind().all()` shape (`D1DatabaseLike`), so `node:sqlite` and `bun:sqlite` wrap to it in a few lines. To use another database, implement `VideoLibraryStore` (`list`, `get`, `getMany`, `all`, `getStacks`, `categories`, `insert`, `update`, `updateMany`, `remove`, and four exclusion methods); `applyLibraryQuery(rows, query)` is the reference implementation of listing semantics.
+
+## The data model
+
+A `LibraryVideo` has these fields:
+
+| Field | |
+| --- | --- |
+| `videoId` | The 11-character YouTube id and the primary key. |
+| `title`, `channel`, `description` | Text. A write that blanks the title keeps the stored one. |
+| `publishedAt` | ISO date or timestamp, `''` when unknown. |
+| `viewCount` | Views, refreshed by resync. |
+| `category`, `tags` | One shelf, and free-form tags. |
+| `featured` | A top pick. The grid shows a badge. |
+| `hidden` | Out of public listings without being deleted. |
+| `availability` | `available`, `private`, `not_embeddable` or `removed`. |
+| `stackKey`, `stackPosition` | Its stacked playlist, if any. |
+| `custom` | Your [custom fields](#custom-fields). |
+| `adminEdited` | Set by any admin edit, so imports leave the row alone. |
+| `updatedAt` | Last write. |
+
+## The client
+
+```ts
+import { createLibraryClient, LibraryApiError } from 'extract-youtube/library';
+
+const client = createLibraryClient({
+  baseUrl: '/api/library',
+  headers: () => ({ authorization: `Bearer ${getToken()}` }), // called per request
+});
+
+const { videos, total } = await client.list({ q: 'python', sort: 'views' });
+try {
+  await client.create('dQw4w9WgXcQ', { title: 'Never Gonna Give You Up', custom: { speaker: 'Rick' } });
+} catch (error) {
+  if (error instanceof LibraryApiError && error.status === 409) console.log('Already in the library');
+}
+```
+
+It has one method per route: `list`, `get`, `stacks`, `categories`, `fields`, `session`, `create`, `update`, `remove`, `autofill`, `resyncStatus`, `resync`, `unavailable`, `markAvailable`, `importVideos`, `recomputeStacks`, `exclusions` and `removeExclusion`. Any non-2xx answer throws a `LibraryApiError` with `status` and the API's message. `createLocalLibraryClient({ store, customFields })` runs the real handler in-process, with no server — useful in Storybook and tests.
+
+## Operations
+
+The admin routes are thin wrappers over functions you can call from a script, a cron trigger or a queue consumer:
+
+| Function | Does |
+| --- | --- |
+| `importLibraryVideos(store, videos, { customFields, overwriteEdited })` | Inserts new ids, refreshes existing ones unless an admin edited them, and skips excluded ids. Then it recomputes stacks once. Returns counts: `inserted`, `updated`, `skippedEdited`, `skippedExcluded`, `invalid`. |
+| `resyncLibrary(store, { apiKey })` | One YouTube Data API pass for view counts and availability. It writes only rows that changed and costs one quota unit per 50 videos (`resyncQuotaCost(n)`). |
+| `autofillVideo({ videoId, title? }, { apiKey, suggest, customFields })` | Suggests form values. |
+| `createLibraryVideo`, `updateLibraryVideo`, `deleteLibraryVideo` | What `POST`, `PATCH` and `DELETE /videos` run, stack upkeep included. |
+| `recomputeStacks(store)` | Rebuilds every stack. Returns how many rows moved. |
+
+A nightly resync on a Worker is a `scheduled` handler:
+
+```ts
+export default {
+  fetch: (request, env) => handlerFor(env).fetch(request),
+  async scheduled(_event, env) {
+    await resyncLibrary(createD1LibraryStore(env.DB), { apiKey: env.YOUTUBE_API_KEY });
+  },
+};
+```
+
+`POST /autofill` fills the add-video form from the **YouTube Data API** (when `youtubeApiKey` is set), then **oEmbed** (title and channel, no key needed), then your `suggest` hook for everything else, such as custom fields. Text the admin already typed wins over YouTube's.
+
+## Custom fields
+
+Declare the fields your library needs once, and the handler, store, search, admin form, grid and list all handle them:
+
+```ts title="fields.ts"
+import type { CustomFieldDef } from 'extract-youtube/library';
+
+export const fields: CustomFieldDef[] = [
+  { key: 'speaker', label: 'Speaker', type: 'text', searchable: true, showOnCard: true, showInList: true },
+  { key: 'level', label: 'Level', type: 'select', options: ['Beginner', 'Intermediate', 'Advanced'], showOnCard: true },
+  { key: 'slides', label: 'Slides', type: 'url', help: 'Link to the slides, if any.' },
+  { key: 'minutes', label: 'Length (min)', type: 'number', showInList: true },
+  { key: 'captioned', label: 'Human captions', type: 'boolean' },
+];
+```
+
+Pass the same array to the server (`createVideoLibraryHandler({ store, authorize, customFields: fields })`) and the components (`<VideoGrid customFields={fields} />`, `<VideoLibraryAdmin customFields={fields} />`).
+
+| Option | |
+| --- | --- |
+| `key` | Where the value is stored in `video.custom`. Letters, digits, `_` and `-`. |
+| `label` | The form label, list column header and badge text for booleans. |
+| `type` | `text`, `textarea`, `number`, `boolean`, `url` or `select`. Decides the input and the coercion. |
+| `options` | The allowed values of a `select`. |
+| `help` | A hint under the input. |
+| `searchable` | Include the value in what `q` searches. |
+| `showOnCard` | Render the value as a badge on grid cards. |
+| `showInList` | Add a sortable column in `<VideoList />` and the admin table. |
+
+The server coerces every submitted value by its field's type, so a bad value is dropped (stored as `null`), never kept as garbage: `number` must be finite, `url` must start with `http://` or `https://`, a `select` must be one of `options`. With `customFields` set, the handler keeps only declared keys. Values live in one JSON column, so adding, renaming or removing a field needs no migration.
+
+## Admin components
+
+The admin components come from `extract-youtube/react` and drive the API above through a `VideoLibraryClient`:
+
+```tsx title="app/admin/page.tsx"
+'use client';
+
+import { createLibraryClient } from 'extract-youtube/library';
+import { VideoAvailabilityPanel, VideoLibraryAdmin } from 'extract-youtube/react';
+
+const client = createLibraryClient({
+  baseUrl: '/api/library',
+  headers: () => ({ authorization: `Bearer ${sessionStorage.getItem('admin-token') ?? ''}` }),
+});
+
+export default function AdminPage() {
+  return (
+    <>
+      <VideoLibraryAdmin client={client} />
+      <VideoAvailabilityPanel client={client} />
+    </>
+  );
+}
+```
+
+- `<VideoLibraryAdmin />` is the whole library as a paged table, hidden videos included, with search, category, availability and "Top picks" filters, sortable columns, star/edit/delete row actions, and "Resync from YouTube" and "Recompute stacks" maintenance buttons. Props: `client` (required), `customFields`, `pageSize` (25), `hideMaintenance`, `onChange`, `className`.
+- `<VideoEditDialog />` is the add and edit form, as a modal. Paste any YouTube URL or an 11-character id; auto-fill calls `POST /autofill`. Edits send only the fields you changed.
+- `<CustomFieldInput />` renders one input for one custom field, for forms of your own.
+- `<VideoAvailabilityPanel />` lists videos YouTube no longer plays, with "Mark available" and "Remove" actions. Props: `client`, `limit` (100), `onChange`.
+
+The components do not hide themselves from non-admins; they show the server's 403 as an error banner. Gate the admin page in your app, and use `client.session()` (`{ admin }`) to decide what to render.
+
+Upstream reference: [library admin API](https://extract.js.org/docs/youtube/admin/library-api), [custom fields](https://extract.js.org/docs/youtube/admin/custom-fields) and [admin components](https://extract.js.org/docs/youtube/admin/admin-components).

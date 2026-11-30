@@ -1,0 +1,64 @@
+---
+title: Extract Packages
+description: extract-pdf, extract-webpage and extract-youtube turn PDFs, web pages and YouTube videos into clean HTML, citations and transcripts.
+icon: FileText
+---
+
+import { InlineTOC } from 'fumadocs-ui/components/inline-toc';
+
+<InlineTOC items={toc} defaultOpen="true" />
+
+# Extract Packages
+
+GRAB fetches data. The **extract** packages turn what comes back — a PDF, a web page, a YouTube video — into something an app or an LLM can use directly. They are published separately on npm and developed in the [qwksearch-research-agent monorepo](https://github.com/OpenSourceAGI/qwksearch-research-agent/tree/master/packages); their own documentation lives at [extract.js.org/docs](https://extract.js.org/docs).
+
+When people hand a research tool a document, they expect an answer at once, not after minutes of OCR. These packages are built around that.
+
+| Package | Input | Output |
+| --- | --- | --- |
+| [`extract-pdf`](/docs/extract/pdf) | A PDF URL or `ArrayBuffer` | Structured HTML (headings, lists, footnotes, code and quote blocks, Table of Contents links), the title and author, and a per-page scan of which pages would benefit from OCR. |
+| [`extract-webpage`](/docs/extract/webpage) | A URL, an HTML string, a DOM `document`, or a DOCX buffer | The main content as basic HTML, plus title, author, date, publisher, an APA-style citation and a word count. |
+| [`extract-youtube`](/docs/extract/youtube) | A YouTube video id or URL | The transcript as timed snippets, or as text, SRT, WebVTT or an article. Optional React components: a floating player with synced captions, a transcript modal, a video grid and list, and library admin screens. |
+
+`extract-webpage` uses `extract-pdf` itself: a URL that turns out to be a PDF is converted by it. A YouTube URL is handed to `extract-youtube`, so it comes back as its transcript.
+
+## Install
+
+```bash npm2yarn
+npm i extract-pdf extract-webpage extract-youtube
+```
+
+Install only the ones you need. Each package stands alone.
+
+## A first call
+
+```ts
+import { convertPDFToHTML } from 'extract-pdf';
+import { extractContent } from 'extract-webpage';
+import { YouTubeTranscriptApi } from 'extract-youtube';
+
+const pdf = await convertPDFToHTML('https://arxiv.org/pdf/1706.03762');
+const page = await extractContent('https://en.wikipedia.org/wiki/Web_scraping');
+const transcript = await new YouTubeTranscriptApi().fetch('dQw4w9WgXcQ');
+
+console.log(pdf.title, pdf.ocrScan.pagesNeedingOcr);
+console.log(page.cite, page.word_count);
+console.log(transcript.toRawData().slice(0, 3)); // [{ text, start, duration }, …]
+```
+
+## Where to go next
+
+| Package | Pages |
+| --- | --- |
+| `extract-pdf` | [Convert a PDF](/docs/extract/pdf) · [OCR with Granite Docling](/docs/extract/pdf-ocr) · [Running on Workers](/docs/extract/pdf-workers) |
+| `extract-webpage` | [Extract a webpage](/docs/extract/webpage) · [Scraping](/docs/extract/webpage-scrape) · [Citations](/docs/extract/webpage-cite) · [Text tools](/docs/extract/webpage-text-tools) |
+| `extract-youtube` | [Transcripts, CLI and proxies](/docs/extract/youtube) · [Formatters](/docs/extract/youtube-formatters) · [React components](/docs/extract/youtube-react) · [Video library and admin API](/docs/extract/youtube-library) |
+
+## How they relate to GRAB-URL
+
+- **`grab-url-cli --page` is built on `extract-webpage`.** `npx grab-url <url> --page` archives a page into `./<Page Title>/` — the article, an APA citation and, when the URL is a video, a transcript — using `extract-webpage`'s content detection and citation parsing. It is an **optional peer dependency** of the CLI, loaded at runtime, so install it alongside: `npm i -g grab-url-cli extract-webpage`. See the [CLI](/docs/cli) and the [skill reference](/docs/claude-skill) for the flags.
+- **`extract-pdf` depends on `grab-url`.** It is listed in `extract-pdf`'s `dependencies`, so installing `extract-pdf` brings `grab-url` along.
+
+<Callout type="info">
+These pages were written against `extract-pdf` 0.1.616, `extract-webpage` 1.2.488 and `extract-youtube` 1.0.593. The packages release often; the [extract.js.org docs](https://extract.js.org/docs) and each package's page on npm ([extract-pdf](https://www.npmjs.com/package/extract-pdf), [extract-webpage](https://www.npmjs.com/package/extract-webpage), [extract-youtube](https://www.npmjs.com/package/extract-youtube)) are the source of truth if something has moved.
+</Callout>
