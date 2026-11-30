@@ -1,0 +1,21 @@
+{
+  "title": "Extract Packages",
+  "icon": "FileText",
+  "pages": [
+    "index",
+    "---extract-pdf---",
+    "pdf",
+    "pdf-ocr",
+    "pdf-workers",
+    "---extract-webpage---",
+    "webpage",
+    "webpage-scrape",
+    "webpage-cite",
+    "webpage-text-tools",
+    "---extract-youtube---",
+    "youtube",
+    "youtube-formatters",
+    "youtube-react",
+    "youtube-library"
+  ]
+}

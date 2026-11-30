@@ -21,6 +21,8 @@
     "code-graph",
     "---Guides---",
     "claude-skill",
-    "...openapi-services"
+    "...openapi-services",
+    "---Extract Packages---",
+    "...extract"
   ]
 }
