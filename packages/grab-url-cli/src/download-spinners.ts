@@ -5,6 +5,8 @@
  */
 
 import * as spinnerData from '../../loading-animations/src/cli/loading-animations-emojis.js';
+import { pickFromPools } from '../../loading-animations/src/random/core';
+import type { PickOptions } from '../../loading-animations/src/random/core';
 
 // spinners.js exports named: string | [string, n]
 // plain string = n=1 (split per char), [string, n] = split by n chars
@@ -21,7 +23,9 @@ function getFrames(entry: SpinnerEntry): string[] {
 }
 
 /** All available spinner type names from cli-spinners */
-export const spinnerTypes: string[] = Object.keys(spinnerData);
+// Sorted: a module namespace's key order differs between Node, Vite and the
+// bundle, and an hourly or daily pick indexes into this list.
+export const spinnerTypes: string[] = Object.keys(spinnerData).sort();
 
 /**
  * Return the frame array for a given spinner type.
@@ -35,10 +39,15 @@ export function getSpinnerFrames(spinnerType: string): string[] {
 }
 
 /**
- * Return a random spinner type name.
+ * Return a spinner type name — random by default.
+ *
+ * Takes the same options as `pickLoadingAnimation()` in `loading-animations`
+ * (`mode: "hourly" | "daily"`, `seed`, `now`, `random`), so a CLI can keep one
+ * spinner for the hour or the day. With no argument it is one `Math.random()`
+ * draw, as before.
  */
-export function getRandomSpinner(): string {
-    return spinnerTypes[Math.floor(Math.random() * spinnerTypes.length)];
+export function getRandomSpinner(options: Omit<PickOptions, 'category'> = {}): string {
+    return pickFromPools({ cli: spinnerTypes }, options).id;
 }
 
 /**

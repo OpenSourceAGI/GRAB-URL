@@ -43,7 +43,7 @@ Same `grab()`, same options, same globals. The difference is only what else come
 | Package | Gives you | Pick it when |
 | --- | --- | --- |
 | **`grab-api.js`** | `grab()` and `log()` | You want the request client and nothing else |
-| [`grab-url`](https://www.npmjs.com/package/grab-url) | the same, plus `grab-url/animations` (~25 tree-shakable SVG spinners) and `grab-url/icons/quantum-sphere` (a 3D React/Svelte loader) | You also want the loading UI |
+| [`grab-url`](https://www.npmjs.com/package/grab-url) | the same, plus `grab-url/animations` (~25 tree-shakable SVG spinners, the thinking orb, and random / hourly / daily picking) and `grab-url/icons/quantum-sphere` (a 3D React/Svelte loader) | You also want the loading UI |
 | [`grab-url-cli`](https://www.npmjs.com/package/grab-url-cli) | the `grab-url` / `grab` / `g` commands | You want the terminal downloader |
 
 > **Install one of the first two, not both.** They are built from the same source, so a

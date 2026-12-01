@@ -1,10 +1,11 @@
 ---
 title: Loading Animations
-description: Every loading icon in the repo — the quantum sphere orbital, eight React Spinner variants and 25 zero-dependency SVG animations — rendered live, with size and color controls.
+description: Every loading icon in the repo — the quantum sphere orbital, the thinking orb, eight React Spinner variants and 25 zero-dependency SVG animations — rendered live, with size and color controls, plus random, hourly and daily picking between them.
 icon: Loader
 ---
 
-The repo ships three collections that cover both ends of a download UI:
+The repo ships four collections that cover both ends of a download UI, and a picker that
+chooses between them:
 
 - **Quantum sphere** — an interactive 3D orbital loader for React and Svelte, from
   [`quantum-sphere-loading-icon`](https://github.com/vtempest/GRAB-URL/tree/master/packages/quantum-sphere-loading-animation).
@@ -14,6 +15,10 @@ The repo ships three collections that cover both ends of a download UI:
   Draws with `currentColor`, so a text color class is all it takes to restyle.
 - **SVG functions** — 25 animated SVGs returned as strings from a single function call.
   Zero dependencies, framework-free, and tree-shakable: bundlers drop anything you don't import.
+- **Thinking orb** — a dot-sphere "Thinking…" status row for AI and long-running work: a 3D ball
+  of dots with a shimmering label that crossfades between steps. Vanilla DOM, no dependencies.
+- **Picker** — `pickLoadingAnimation()` chooses one at random, within a
+  [category](#choosing-an-animation), or stably for the hour or the day.
 
 Every animation below is live. Drag the size slider, load a preset theme or build your own
 palette one color at a time, then click any label to copy the exact call that produces what
@@ -237,6 +242,127 @@ picks it up automatically:
 npm run make:icons
 ```
 
+## Thinking orb
+
+A ball of dots spinning in 3D with a moving light patch, next to a label that shimmers and
+crossfades between steps — the "Thinking…" row of a chat UI.
+
+<ThinkingOrbPreview />
+
+It is vanilla DOM with no dependencies, and importing it touches no browser global, so it is
+safe in SSR and Node. The shared animation loop, the reduced-motion listener and the
+stylesheet are all set up by the first call; under `prefers-reduced-motion` the orb draws one
+still frame and the label stops shimmering.
+
+```ts
+import { createThinkingIndicator, mountOrb } from 'grab-url/animations';
+// or on its own: 'loading-animations/thinking-orb'
+
+const indicator = createThinkingIndicator(document.querySelector('#status')!, {
+  label: 'Thinking…',
+});
+indicator.setLabel('Searching the web…'); // crossfades
+indicator.destroy();                       // removes it and stops its animation
+
+// Cycle labels automatically:
+createThinkingIndicator(el, { steps: ['Thinking…', 'Reading web page…'], stepInterval: 2800 });
+
+// The orb alone, on an <svg> you already have:
+const orb = mountOrb(svgEl, { dots: 88 });
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `label` | `Thinking…` | First label |
+| `steps` | — | Labels to cycle through; overrides `label` as the first one |
+| `stepInterval` | `2800` | Milliseconds between steps |
+| `size` | `26` | Orb size in CSS px |
+| `chevron` | `true` | Show the › after the label |
+| `onClick` | — | Turns the row into a `button` and calls this on click |
+| `dots` | `88` | Dots on the sphere |
+| `speed` | `0.6` | Spin speed, radians per second |
+| `pulse` | `1` | Strength of the moving light patch |
+| `tilt` | `0.35` | Tilt of the spin axis toward the viewer, radians |
+| `color` | `currentColor` | Dot color; follows the CSS `color` of the svg |
+
+The text colors come from CSS variables you can set on any ancestor: `--to-dot`, `--to-muted`
+and `--to-bright`.
+
+## Choosing an animation
+
+`pickLoadingAnimation()` returns which animation to show — `{ category, id }` — and never the
+animation itself, so importing it does not pull in every renderer.
+
+```ts
+import {
+  pickLoadingAnimation,
+  hourlyLoadingAnimation,
+  dailyLoadingAnimation,
+  WEB_LOADING_CATEGORIES,
+} from 'grab-url/animations';
+import * as animations from 'grab-url/animations';
+
+pickLoadingAnimation();                                       // any animation, fresh each call
+pickLoadingAnimation({ category: 'svg' });                    // any SVG spinner
+pickLoadingAnimation({ category: ['svg', 'thinking-orb'] });  // either of two categories
+pickLoadingAnimation({ category: WEB_LOADING_CATEGORIES });   // everything a browser can draw
+hourlyLoadingAnimation();                                     // the same pick all hour
+dailyLoadingAnimation({ category: 'singlediv' });             // the same drawing all day
+
+const { category, id } = dailyLoadingAnimation({ category: 'svg' });
+if (category === 'svg') el.innerHTML = animations[id]({ size: 48 });
+```
+
+### Categories
+
+| Category | `id` is | Render it with |
+| --- | --- | --- |
+| `svg` | an export name, e.g. `loadingSpokes` | `animations[id]({ size })` |
+| `singlediv` | a drawing id, e.g. `bounce` | `showRandomSingleDiv(el, { id })` |
+| `quantum-sphere` | `quantumOrbital` | `QuantumOrbital` from `grab-url/icons/quantum-sphere` |
+| `thinking-orb` | `thinkingOrb` | `createThinkingIndicator(el)` |
+| `cli` | a terminal spinner, e.g. `dots` | the frames from [terminal spinners](#terminal-spinners) |
+
+`LOADING_CATEGORIES` lists all five, `WEB_LOADING_CATEGORIES` the four a browser can draw and
+`TERMINAL_LOADING_CATEGORIES` the last one. `LOADING_ANIMATIONS` holds every id by category.
+
+### Modes
+
+| Mode | Behavior |
+| --- | --- |
+| `random` (default) | A fresh pick on every call |
+| `hourly` | The same pick for every call within one clock hour |
+| `daily` | The same pick for every call within one calendar day |
+
+The two time-based modes are a pure function of the clock, a seed and the category, so there
+are no timers and nothing is stored: the animation changes at the top of the hour or at
+midnight and every call, tab or server agrees. They cut periods on **UTC** by default, so a
+server-rendered page and the browser hydrating it never disagree; pass `local: true` to cut
+on the host's local time instead.
+
+### Options
+
+| Option | Description |
+| --- | --- |
+| `mode` | `"random"`, `"hourly"` or `"daily"` |
+| `category` | One category or a list; default is all five |
+| `weighting` | `"category"` (default) picks a category first, each equally likely, then an animation in it, so the one-entry orb is not drowned out by 294 drawings. `"animation"` picks uniformly over every animation |
+| `seed` | Makes `random` reproducible; in the time modes it is mixed into the hour or day, so different seeds get different but stable picks |
+| `random` | `random` mode only: a `() => number` in `[0, 1)` to use instead of `Math.random` |
+| `now` | Time modes only: a `Date`, epoch milliseconds, or a function returning either |
+| `local` | Time modes only: cut periods on local time instead of UTC |
+| `pools` | Replace the id list of any category |
+
+Inject `now` or `random` in tests:
+
+```ts
+dailyLoadingAnimation({ now: Date.UTC(2026, 11, 1) });   // always the same result
+pickLoadingAnimation({ category: 'svg', random: () => 0 }); // always the first SVG spinner
+```
+
+A time-based pick is stable only while the list is: shipping a new animation re-rolls the
+current hour's and day's picks once.
+
 ## Terminal spinners
 
 For CLI progress there is one more collection, of Unicode frame data, used by
@@ -250,3 +376,18 @@ const frames = [...dots]; // ["⠋", "⠙", "⠹", …]
 
 Each entry is either a plain string (one character per frame) or a `[string, n]` tuple
 where `n` is the character width of each frame.
+
+To pick a terminal spinner, ask for the `cli` category and read the frames from the spinner
+data by name:
+
+```js
+import { pickLoadingAnimation } from 'loading-animations/random';
+import * as spinners from 'loading-animations';
+
+const { id } = pickLoadingAnimation({ category: 'cli', mode: 'daily' }); // e.g. "dots12"
+const entry = spinners[id]; // a string, or a [string, n] tuple
+```
+
+`grab-url-cli` uses the same engine internally: its download progress bar calls
+`getRandomSpinner()`, which takes the same `mode`, `seed`, `now` and `random` options
+(no argument is still one `Math.random()` draw).
