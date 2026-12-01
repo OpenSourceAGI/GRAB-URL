@@ -20,7 +20,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync, readdirSync, statSync } from 'fs';
 import { resolve, dirname, join } from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(here, '..');
@@ -239,6 +239,52 @@ describeBuilt('grab-api.js and grab-url do not drift', () => {
       const types = readFileSync(join(distDir, entry), 'utf8');
       expect(types).not.toMatch(/from\s*['"][^'"]+\.tsx?['"]/);
     }
+  });
+});
+
+// ─── grab-url/animations ─────────────────────────────────────────────────────
+
+/**
+ * `grab-url/animations` is built from the hand-written web barrel
+ * (`loading-animations/src/index.ts`), not the generated SVG barrel, so the
+ * thinking orb and the picker ride along. It is still a tree-shaking promise:
+ * every animation its own export, nothing running at import time.
+ */
+describeBuilt('grab-url/animations carries every web animation and stays tree-shakable', () => {
+  const entry = 'animations.es.js';
+  const names = () => exportedNames(entry);
+
+  it('exports the SVG spinners, the single-div helpers, the orb and the picker', () => {
+    const exported = names();
+    expect(exported).toEqual(expect.arrayContaining([
+      'loadingSpokes', 'loadingPacman', 'showRandomSingleDiv', 'SINGLEDIV_IDS',
+      'mountOrb', 'createThinkingIndicator',
+      'pickLoadingAnimation', 'hourlyLoadingAnimation', 'dailyLoadingAnimation',
+      'LOADING_CATEGORIES', 'LOADING_ANIMATIONS',
+    ]));
+    expect(exported.filter((n) => n.startsWith('loading') && /^loading[A-Z]/.test(n)).length).toBeGreaterThanOrEqual(25);
+  });
+
+  it('does not reach linkedom, the unzipper or the CLI', () => {
+    const files = reachableFrom(entry);
+    expect(sourceOf(files)).not.toMatch(/linkedom|archiver|jszip|fflate|cli-progress/i);
+  });
+
+  it('can be imported in Node, where there is no window, document or matchMedia', async () => {
+    for (const name of ['window', 'document', 'matchMedia', 'requestAnimationFrame']) {
+      expect((globalThis as Record<string, unknown>)[name]).toBeUndefined();
+    }
+    const mod = await import(pathToFileURL(join(dist, entry)).href);
+    expect(typeof mod.mountOrb).toBe('function');
+    expect(mod.pickLoadingAnimation({ category: 'thinking-orb' })).toEqual({ category: 'thinking-orb', id: 'thinkingOrb' });
+  });
+
+  it('is exported from package.json as ./animations', () => {
+    expect(grabUrlPkg.exports['./animations']).toEqual({
+      types: './dist/animations.d.ts',
+      import: './dist/animations.es.js',
+      require: './dist/animations.cjs',
+    });
   });
 });
 

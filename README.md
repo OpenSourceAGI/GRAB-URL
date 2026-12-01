@@ -1,3 +1,6 @@
+<!-- Copied from packages/grab-url/README.md by packages/grab-url/scripts/sync-root-readme.mjs — edit that file, not this one. -->
+
+
 <p align="center"> 
         <img src="https://i.imgur.com/HVLYLqR.png" /> <br />
     <a href="https://deepwiki.com/OpenSourceAGI/GRAB-URL"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
@@ -17,16 +20,15 @@
     <a href="https://github.com/OpenSourceAGI/GRAB-URL/issues"><img src="https://img.shields.io/github/issues/OpenSourceAGI/GRAB-URL?logo=github" alt="GitHub Issues" /></a>
     <a href="https://github.com/OpenSourceAGI/GRAB-URL/pulls"><img src="https://img.shields.io/github/issues-pr/OpenSourceAGI/GRAB-URL?logo=github&label=PRs" alt="Open Pull Requests" /></a>
     <a href="https://github.com/OpenSourceAGI/GRAB-URL/pulls?q=is%3Apr+is%3Aclosed"><img src="https://img.shields.io/github/issues-pr-closed/OpenSourceAGI/GRAB-URL?logo=github&label=PRs%20merged&color=8957e5" alt="Merged Pull Requests" /></a>
-        <br />
     <a href="https://github.com/OpenSourceAGI/GRAB-URL/discussions"><img src="https://img.shields.io/github/discussions/OpenSourceAGI/GRAB-URL" alt="GitHub Discussions" /></a>
     <a href="https://github.com/OpenSourceAGI/GRAB-URL/graphs/contributors"><img src="https://img.shields.io/github/commit-activity/m/OpenSourceAGI/GRAB-URL" alt="Commit activity" /></a>
     <a href="https://github.com/OpenSourceAGI/GRAB-URL/commits/master/"><img src="https://img.shields.io/github/last-commit/OpenSourceAGI/GRAB-URL.svg" alt="GitHub last commit" /></a>
     <a href="https://discord.gg/SJdBqBz3tV"><img src="https://img.shields.io/discord/1110227955554209923.svg?label=Chat&logo=Discord&colorB=7289da&style=flat" alt="Join Discord" /></a><a href="https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" /></a>
     <br />
-    <img src="https://img.shields.io/badge/Claude-D97757?logo=claude&logoColor=white" alt="Claude" /> <img src="https://img.shields.io/badge/npm-CB3837?logo=npm&logoColor=white" alt="npm" /> <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript" /> <img src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=white" alt="React" /> 
-    <a href="https://grab.js.org"><img src="https://img.shields.io/badge/%F0%9F%91%8F%20grab--url-beige" alt="grab.js.org" /></a>   
+    <img src="https://img.shields.io/badge/Claude-D97757?logo=claude&logoColor=white" alt="Claude" /> <img src="https://img.shields.io/badge/npm-CB3837?logo=npm&logoColor=white" alt="npm" /> <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript" /> <img src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=white" alt="React" />     <a href="https://grab.js.org"><img src="https://i.imgur.com/mbZKlD0.png" alt="grab.js.org" /></a>
+   
 </p>
-
+<!-- template-git-repo:badges:end -->
 
 ```bash
 npm i grab-url          # ~5 kB gzipped, zero dependencies, no install scripts
@@ -63,7 +65,7 @@ _Fewer round trips, and loading state your components can bind to directly._
 - **isLoading Status**: Sets `.isLoading=true` on the pre-initialized response object so you can show a "Loading..." in any framework
 - **Frontend Cache**: Set cache headers and retrieve from frontend memory for repeat requests to static data.
 - **Pagination Infinite Scroll**: Built-in pagination for infinite scroll to auto-load and merge next result page, with scroll position recovery.
-- **Loading Icons**: Import from `grab-url/icons` to get enhanced animated loading icons, including the [quantum sphere](https://grab.js.org/loaders/quantum-sphere) — an interactive 3D orbital loader for React and Svelte that re-rolls its own colors and collapses each ring you hover: `import QuantumOrbital from 'grab-url/icons/quantum-sphere'`.
+- **Loading Icons**: Import from `grab-url/icons` to get enhanced animated loading icons, including the [quantum sphere](https://grab.js.org/loaders/quantum-sphere) — an interactive 3D orbital loader for React and Svelte that re-rolls its own colors and collapses each ring you hover: `import QuantumOrbital from 'grab-url/icons/quantum-sphere'`. `grab-url/animations` also has a dependency-free [thinking orb](https://grab.js.org/docs/loading-animations#thinking-orb) (`createThinkingIndicator`) and `pickLoadingAnimation()`, which chooses a loader at random, within a category, or stably for the hour or the day.
 
 #### Testing & Debugging
 
@@ -109,7 +111,7 @@ Installing the library runs no install script and pulls nothing down.
 
 | Package | Gives you | Pick it when |
 | --- | --- | --- |
-| **[`grab-url`](https://www.npmjs.com/package/grab-url)** | `grab()`, `log()`, plus `grab-url/animations` (~25 tree-shakable SVG spinners) and `grab-url/icons/quantum-sphere` (a 3D React/Svelte loader) | You want the request client and the loading UI |
+| **[`grab-url`](https://www.npmjs.com/package/grab-url)** | `grab()`, `log()`, plus `grab-url/animations` (~25 tree-shakable SVG spinners, the thinking orb, and random / hourly / daily picking) and `grab-url/icons/quantum-sphere` (a 3D React/Svelte loader) | You want the request client and the loading UI |
 | [`grab-api.js`](https://www.npmjs.com/package/grab-api.js) | `grab()` and `log()` — the same core, same `/full` subpath, nothing else | You only want the request client |
 | [`grab-url-cli`](https://www.npmjs.com/package/grab-url-cli) | the `grab-url` / `grab` / `g` commands | You want the terminal downloader |
 
@@ -220,6 +222,9 @@ https://github.com/user-attachments/assets/903f2483-6fac-4592-be09-5fdc17196a84
 
 ![Debug log](https://i.imgur.com/R8Qp6Vg.png)
 
+**Autocomplete option names**
+
+![Autocomplete](https://i.imgur.com/XlxILJ0.png)
 
 ## Comparison of HTTP Request Libraries
 
@@ -248,3 +253,23 @@ https://github.com/user-attachments/assets/903f2483-6fac-4592-be09-5fdc17196a84
 **Debugging requests is a bitch. [Make the switch!](https://grab.js.org/docs/Comparisons)**
 
 🌟 Star this repo so it will grow and get updates!
+
+## Agent Skill
+
+Teach your coding agent (Claude Code, Cursor, Gemini, Codex, Antigravity, etc.) how to use this package with the [`use-grab-request`](../../skills/use-grab-request/SKILL.md) skill.
+
+**One command:**
+
+```bash
+npx skills add OpenSourceAGI/GRAB-URL@use-grab-request
+```
+
+**Or manually**, copy the skill into your agent's skills folder:
+
+```bash
+mkdir -p ~/.claude/skills/use-grab-request
+curl -fsSL https://raw.githubusercontent.com/OpenSourceAGI/GRAB-URL/master/skills/use-grab-request/SKILL.md \
+  -o ~/.claude/skills/use-grab-request/SKILL.md
+```
+
+Use `.claude/skills/use-grab-request/SKILL.md` inside a project instead of `~/.claude/...` to scope it to that repo.

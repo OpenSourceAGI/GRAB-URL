@@ -66,7 +66,7 @@ Each key becomes `dist/<name>.{es,cjs}.js` plus a `.d.ts`, and is wired into
 | --- | --- | --- |
 | `grab-api-slim` | `packages/grab-api/src/index.slim.ts` | **`grab-url`** (the default import) and `grab-url/slim` |
 | `grab-api` | `packages/grab-api/src/index.ts` | `grab-url/full` |
-| `animations` | `packages/loading-animations/src/svg/index.ts` | `grab-url/animations` |
+| `animations` | `packages/loading-animations/src/index.ts` (the hand-written web barrel: SVG spinners, single-div, thinking orb, picker) | `grab-url/animations` |
 | `quantum-sphere` | `packages/quantum-sphere-loading-animation/src/icons.ts` | `grab-url/icons/quantum-sphere` |
 | `log` | `packages/log-json/src/log-json.ts` | `grab-url/log` |
 

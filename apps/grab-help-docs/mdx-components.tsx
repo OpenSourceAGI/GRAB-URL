@@ -9,6 +9,7 @@ import {
   SpinnerVariants,
 } from '@/components/docs/loading-animations-demo';
 import { QuantumSpherePreview } from '@/components/docs/quantum-sphere-demo';
+import { ThinkingOrbPreview } from '@/components/docs/thinking-orb-demo';
 import type { MDXComponents } from 'mdx/types';
 // make sure you can use it in MDX files
 
@@ -27,6 +28,7 @@ export function getMDXComponents(components?: MDXComponents): MDXComponents {
     LoadingSvgGallery,
     QuantumSpherePreview,
     SpinnerVariants,
+    ThinkingOrbPreview,
     ...components,
   };
 }

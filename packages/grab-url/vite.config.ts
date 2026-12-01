@@ -110,7 +110,7 @@ export default defineConfig({
         // `content-processors.ts` and through it linkedom and archiver-web.
         "grab-api-slim": resolve(__dirname, "../../packages/grab-api/src/index.slim.ts"),
         "grab-api": resolve(__dirname, "../../packages/grab-api/src/index.ts"),
-        animations: resolve(__dirname, "../../packages/loading-animations/src/svg/index.ts"),
+        animations: resolve(__dirname, "../../packages/loading-animations/src/index.ts"),
         "quantum-sphere": resolve(__dirname, "../../packages/quantum-sphere-loading-animation/src/icons.ts"),
         log: resolve(__dirname, "../../packages/log-json/src/log-json.ts"),
       },

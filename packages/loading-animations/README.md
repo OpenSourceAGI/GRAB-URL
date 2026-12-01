@@ -26,9 +26,11 @@ Tree-shakable collections of loading animations:
 
 - **SVG** — 25 animated SVG spinners for the browser, each rendered by a single function call. Customize colors, size, width, and height per call.
 - **Single Div** — a random one of **294** pure-CSS drawings from [a.singlediv.com](https://a.singlediv.com) (150 in `main.css` + 144 in `2014-2019.css`), with the stylesheet lazy loaded on demand.
+- **Thinking orb** — a dot-sphere "Thinking…" status row: a 3D ball of dots with a shimmering label that crossfades between steps. Vanilla DOM, safe to import in SSR.
 - **CLI** — Unicode/emoji spinner frame data for terminal UIs (used by [`grab-url-cli`](../grab-url-cli)).
+- **Picker** — `pickLoadingAnimation()` chooses between all of the above (and the [quantum sphere](../quantum-sphere-loading-animation)): at random, within a category, or the same pick for the whole hour or day.
 
-Both are zero-dependency and named-exported so bundlers strip out anything you don't use.
+All are zero-dependency and named-exported so bundlers strip out anything you don't use.
 
 ## Install (within the monorepo)
 
@@ -127,6 +129,100 @@ Other exports:
 - `parseSingleDivIds(cssText)` — extract every `#id` selector from CSS text (ignores hex colors).
 - `loadSingleDivIds(cssUrls?)` — fetch one or more stylesheets (default: both) and return their combined ids, falling back to `SINGLEDIV_IDS` if a fetch fails.
 
+## Thinking orb usage
+
+A ball of dots spinning in 3D with a moving light patch, plus a shimmering label that crossfades
+between steps. Importing it touches no browser global; the shared animation loop, the
+reduced-motion listener and the stylesheet are set up by the first call. Under
+`prefers-reduced-motion` it draws one still frame and the label stops shimmering.
+
+```ts
+import { createThinkingIndicator, mountOrb } from "@grab-url/loading-animations/thinking-orb";
+// or from source inside this monorepo: "loading-animations/thinking-orb/src"
+// or, with grab-url installed: import { createThinkingIndicator } from "grab-url/animations";
+
+const indicator = createThinkingIndicator(document.querySelector("#status")!, { label: "Thinking…" });
+indicator.setLabel("Searching the web…");   // crossfades
+indicator.destroy();                         // removes it and stops its animation
+
+// Cycle labels automatically:
+createThinkingIndicator(el, { steps: ["Thinking…", "Reading web page…"], stepInterval: 2800 });
+
+// The orb alone, on an <svg> you already have:
+const orb = mountOrb(svgEl, { dots: 88 });
+```
+
+| Option (`createThinkingIndicator`) | Default | Description |
+| --- | --- | --- |
+| `label` | `Thinking…` | First label |
+| `steps` / `stepInterval` | — / `2800` | Labels to cycle through, and the milliseconds between them |
+| `size` | `26` | Orb size in CSS px |
+| `chevron` | `true` | Show the › after the label |
+| `onClick` | — | Turns the row into a `button` and calls this on click |
+| `dots`, `speed`, `pulse`, `tilt`, `color` | `88`, `0.6`, `1`, `0.35`, `currentColor` | Orb options, also accepted by `mountOrb` |
+
+Colors come from the CSS variables `--to-dot`, `--to-muted` and `--to-bright` on any ancestor.
+The handle has `setLabel`, `setSteps`, `stopSteps`, `destroy` and `orb` (the `mountOrb` handle,
+with `draw`, `set` and `destroy`).
+
+## Choosing an animation
+
+`pickLoadingAnimation()` returns *which* animation — `{ category, id }` — never the animation
+itself, so importing it does not pull in every renderer.
+
+```ts
+import {
+  pickLoadingAnimation, hourlyLoadingAnimation, dailyLoadingAnimation,
+  WEB_LOADING_CATEGORIES,
+} from "@grab-url/loading-animations/random";
+// or from source inside this monorepo: "loading-animations/random/src"
+// or, with grab-url installed: from "grab-url/animations"
+
+pickLoadingAnimation();                                       // any animation, fresh each call
+pickLoadingAnimation({ category: "svg" });                    // any SVG spinner
+pickLoadingAnimation({ category: ["svg", "thinking-orb"] });  // either of two categories
+pickLoadingAnimation({ category: WEB_LOADING_CATEGORIES });   // everything a browser can draw
+hourlyLoadingAnimation();                                     // the same pick all hour
+dailyLoadingAnimation({ category: "singlediv" });             // the same drawing all day
+```
+
+| Category | `id` is | Render it with |
+| --- | --- | --- |
+| `svg` | an export of the SVG barrel, e.g. `loadingSpokes` | `svg[id]({ size })` |
+| `singlediv` | a drawing id, e.g. `bounce` | `showRandomSingleDiv(el, { id })` |
+| `quantum-sphere` | `quantumOrbital` | `QuantumOrbital` from [`quantum-sphere-loading-icon`](../quantum-sphere-loading-animation) |
+| `thinking-orb` | `thinkingOrb` | `createThinkingIndicator(el)` |
+| `cli` | a terminal spinner name, e.g. `dots` | the frames exported from this package's root |
+
+Exports: `LOADING_CATEGORIES`, `WEB_LOADING_CATEGORIES` (everything but `cli`),
+`TERMINAL_LOADING_CATEGORIES` (`cli`), `LOADING_ANIMATIONS` (every id by category),
+`SVG_ANIMATION_NAMES`, `CLI_SPINNER_NAMES`, `pickLoadingAnimation`, `randomLoadingAnimation`,
+`hourlyLoadingAnimation`, `dailyLoadingAnimation`, and the generic `pickFromPools`.
+
+| Option | Description |
+| --- | --- |
+| `mode` | `"random"` (default, a fresh pick per call), `"hourly"` or `"daily"` |
+| `category` | One category or a list; default is all five |
+| `weighting` | `"category"` (default): pick a category first, each equally likely, then an animation inside it — so the one-entry orb is not drowned out by 294 drawings. `"animation"`: uniform over every animation |
+| `seed` | `random`: reproducible. `hourly` / `daily`: mixed into the period, so seeds differ but each is stable |
+| `random` | `random` only: a `() => [0, 1)` used instead of `Math.random`; wins over `seed` |
+| `now` | `hourly` / `daily` only: a `Date`, epoch ms, or a function returning either. Default `Date.now()` |
+| `local` | `hourly` / `daily` only: cut periods on local time. Default is UTC, so a server and a browser agree and SSR does not hydrate into a different animation |
+| `pools` | Replace the id list of any category |
+
+The time modes are a pure function of the clock, the seed and the category: no timers, no
+storage. Every call within the same hour (or day) returns the same animation, and the pick
+re-rolls at the top of the hour (or at midnight). It is stable only while the lists are —
+shipping a new animation re-rolls the current period once.
+
+```ts
+dailyLoadingAnimation({ now: Date.UTC(2026, 11, 1) });         // injected clock
+pickLoadingAnimation({ category: "svg", random: () => 0 });    // injected random: the first SVG
+```
+
+The CLI's `getRandomSpinner()` (in `grab-url-cli`) takes the same `mode`, `seed`, `now` and
+`random` options over the terminal spinners.
+
 ## CLI usage
 
 Each terminal spinner is either a plain `string` (1 char per frame) or a `[string, n]` tuple where `n` is the character length of each frame.
@@ -184,6 +280,10 @@ npx export-svg-typescript@latest -i ./src/svg -o ./src/svg/index.ts
 | [src/svg/index.ts](src/svg/index.ts)                         | Auto-generated barrel of customizable SVG spinners |
 | [src/svg/*.svg](src/svg/)                                    | Source SVG files                                 |
 | [src/singlediv/index.ts](src/singlediv/index.ts)             | Lazy-loaded random single-div CSS drawings       |
+| [src/thinking-orb/index.ts](src/thinking-orb/index.ts)       | The thinking orb: `mountOrb`, `createThinkingIndicator` |
+| [src/random/index.ts](src/random/index.ts)                   | Categories, catalog and `pickLoadingAnimation`   |
+| [src/random/core.ts](src/random/core.ts)                     | The seeded-pick engine, catalog-free (the CLI imports this) |
+| [src/index.ts](src/index.ts)                                 | Hand-written web barrel — what `grab-url/animations` is built from |
 | [src/cli/index.js](src/cli/index.js)                         | Barrel re-export for terminal spinners           |
 | [src/cli/loading-animations-emojis.js](src/cli/loading-animations-emojis.js) | Frame data for terminal spinners         |
 
